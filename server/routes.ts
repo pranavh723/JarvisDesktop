@@ -5,6 +5,7 @@ import { storage } from "./storage.js";
 import { voiceProcessor } from "./services/voice.js";
 import { desktopController } from "./services/desktop.js";
 import { generateActionPlan } from "./services/openai.js";
+import { agentManager } from "./services/agent-manager.js";
 import { insertVoiceCommandSchema, insertActionPlanSchema, insertActionLogSchema } from "@shared/schema.js";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -16,12 +17,91 @@ export async function registerRoutes(app: Express): Promise<Server> {
     path: '/ws' 
   });
 
-  // Store active WebSocket connections
-  const connections = new Set<WebSocket>();
+  // Store active WebSocket connections (dashboard clients)
+  const dashboardConnections = new Set<WebSocket>();
 
-  wss.on('connection', (ws) => {
-    connections.add(ws);
-    console.log('Client connected to WebSocket');
+  // Setup agent manager event listeners
+  agentManager.on('planExecutionStarted', (data) => {
+    broadcastToDashboard({
+      type: 'plan_execution_started',
+      data
+    });
+  });
+
+  agentManager.on('stepCompleted', (data) => {
+    broadcastToDashboard({
+      type: 'step_completed',
+      data
+    });
+  });
+
+  agentManager.on('stepError', (data) => {
+    broadcastToDashboard({
+      type: 'step_error',
+      data
+    });
+  });
+
+  agentManager.on('planExecutionCompleted', (data) => {
+    broadcastToDashboard({
+      type: 'plan_execution_completed',
+      data
+    });
+  });
+
+  agentManager.on('screenshotTaken', (data) => {
+    broadcastToDashboard({
+      type: 'screenshot_taken',
+      data
+    });
+  });
+
+  agentManager.on('agentConnected', (agent) => {
+    broadcastToDashboard({
+      type: 'agent_connected',
+      data: {
+        id: agent.id,
+        capabilities: agent.capabilities,
+        systemInfo: agent.systemInfo
+      }
+    });
+  });
+
+  agentManager.on('agentDisconnected', (agentId) => {
+    broadcastToDashboard({
+      type: 'agent_disconnected',
+      data: { agentId }
+    });
+  });
+
+  wss.on('connection', (ws, req) => {
+    const url = new URL(req.url!, `http://${req.headers.host}`);
+    const clientType = url.searchParams.get('type') || 'dashboard';
+    
+    if (clientType === 'agent') {
+      // Handle Local PC Agent connection
+      console.log('Local PC Agent attempting to connect');
+      
+      // Wait for agent identification message
+      ws.once('message', (data) => {
+        try {
+          const message = JSON.parse(data.toString());
+          if (message.type === 'agent_connected') {
+            agentManager.registerAgent(ws, message);
+          } else {
+            ws.close(1000, 'Invalid agent identification');
+          }
+        } catch (error) {
+          ws.close(1000, 'Invalid message format');
+        }
+      });
+      
+      return; // Don't add to dashboard connections
+    }
+    
+    // Handle dashboard client connection
+    dashboardConnections.add(ws);
+    console.log('Dashboard client connected to WebSocket');
 
     ws.on('message', async (data) => {
       try {
@@ -36,13 +116,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
     });
 
     ws.on('close', () => {
-      connections.delete(ws);
-      console.log('Client disconnected from WebSocket');
+      dashboardConnections.delete(ws);
+      console.log('Dashboard client disconnected from WebSocket');
     });
 
     ws.on('error', (error) => {
-      console.error('WebSocket error:', error);
-      connections.delete(ws);
+      console.error('Dashboard WebSocket error:', error);
+      dashboardConnections.delete(ws);
     });
 
     // Send initial connection confirmation
@@ -52,10 +132,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }));
   });
 
-  // Broadcast to all connected clients
-  function broadcast(message: any) {
+  // Broadcast to all connected dashboard clients
+  function broadcastToDashboard(message: any) {
     const messageStr = JSON.stringify(message);
-    connections.forEach(ws => {
+    dashboardConnections.forEach(ws => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(messageStr);
       }
@@ -99,7 +179,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
               status: 'pending',
             });
 
-            broadcast({
+            // Create action plan for agent manager
+            const agentActionPlan = {
+              id: plan.id.toString(),
+              title: actionPlan.goal,
+              description: result.transcription,
+              steps: actionPlan.steps,
+              status: 'pending' as const,
+              createdAt: new Date().toISOString()
+            };
+
+            broadcastToDashboard({
               type: 'action_plan_created',
               data: {
                 planId: plan.id,
@@ -108,6 +198,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 requiresConfirmation: actionPlan.safety.requiresConfirmation,
               }
             });
+
+            // Auto-execute if not requiring confirmation
+            if (!actionPlan.safety.requiresConfirmation) {
+              agentManager.executeActionPlan(agentActionPlan);
+            }
           }
         } catch (error) {
           ws.send(JSON.stringify({
@@ -131,49 +226,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Update plan status to executing
           await storage.updateActionPlan(message.planId, { status: 'executing' });
 
-          broadcast({
-            type: 'plan_execution_started',
-            data: { planId: message.planId }
-          });
+          // Create action plan for agent manager
+          const agentActionPlan = {
+            id: plan.id.toString(),
+            title: plan.goal,
+            description: plan.goal,
+            steps: plan.steps as any[],
+            status: 'pending' as const,
+            createdAt: new Date().toISOString()
+          };
 
-          // Execute the plan
-          const results = await desktopController.executeActionPlan(plan.steps as any[]);
+          // Execute via agent manager
+          const success = agentManager.executeActionPlan(agentActionPlan);
           
-          // Log each step result
-          for (let index = 0; index < results.length; index++) {
-            const result = results[index];
-            await storage.createActionLog({
-              planId: message.planId,
-              stepIndex: index,
-              action: (plan.steps as any[])[index]?.tool || 'unknown',
-              status: result.success ? 'success' : 'failed',
-              details: result,
-            });
-
-            broadcast({
-              type: 'step_completed',
-              data: {
-                planId: message.planId,
-                stepIndex: index,
-                result,
-              }
-            });
+          if (!success) {
+            ws.send(JSON.stringify({
+              type: 'error',
+              message: 'No Local PC Agent available to execute plan'
+            }));
+            return;
           }
 
-          // Update plan completion status
-          const allSuccessful = results.every(r => r.success);
-          await storage.updateActionPlan(message.planId, {
-            status: allSuccessful ? 'completed' : 'failed',
-            completedAt: new Date(),
-          });
-
-          broadcast({
-            type: 'plan_execution_completed',
-            data: {
-              planId: message.planId,
-              success: allSuccessful,
-              results,
-            }
+          broadcastToDashboard({
+            type: 'plan_execution_started',
+            data: { planId: message.planId }
           });
 
         } catch (error) {
@@ -194,6 +270,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
             status: 'pending',
           });
 
+          // Create action plan for agent manager
+          const agentActionPlan = {
+            id: plan.id.toString(),
+            title: actionPlan.goal,
+            description: message.command,
+            steps: actionPlan.steps,
+            status: 'pending' as const,
+            createdAt: new Date().toISOString()
+          };
+
           ws.send(JSON.stringify({
             type: 'text_command_processed',
             data: {
@@ -203,6 +289,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
               requiresConfirmation: actionPlan.safety.requiresConfirmation,
             }
           }));
+
+          // Auto-execute if not requiring confirmation
+          if (!actionPlan.safety.requiresConfirmation) {
+            agentManager.executeActionPlan(agentActionPlan);
+          }
         } catch (error) {
           ws.send(JSON.stringify({
             type: 'error',
@@ -212,10 +303,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         break;
 
       case 'emergency_stop':
-        broadcast({
+        // Stop all agents
+        agentManager.emergencyStopAll();
+        
+        broadcastToDashboard({
           type: 'emergency_stop',
           message: 'All operations halted by user'
         });
+        break;
+
+      case 'request_screenshot':
+        agentManager.requestScreenshot(message.agentId);
+        break;
+
+      case 'get_agents':
+        const agents = agentManager.getConnectedAgents();
+        ws.send(JSON.stringify({
+          type: 'agents_list',
+          data: agents.map(agent => ({
+            id: agent.id,
+            capabilities: agent.capabilities,
+            status: agent.status,
+            systemInfo: agent.systemInfo
+          }))
+        }));
         break;
 
       default:
@@ -257,7 +368,83 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/api/active-plans', async (req, res) => {
     try {
       const plans = await storage.getActiveActionPlans();
-      res.json(plans);
+      const agentPlans = agentManager.getActiveActionPlans();
+      
+      // Merge database plans with agent manager plans
+      const combinedPlans = [...plans, ...agentPlans.map(plan => ({
+        id: parseInt(plan.id),
+        goal: plan.title,
+        status: plan.status,
+        createdAt: new Date(plan.createdAt),
+        steps: plan.steps
+      }))];
+      
+      res.json(combinedPlans);
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  app.get('/api/agents', async (req, res) => {
+    try {
+      const agents = agentManager.getConnectedAgents();
+      res.json(agents.map(agent => ({
+        id: agent.id,
+        capabilities: agent.capabilities,
+        status: agent.status,
+        systemInfo: agent.systemInfo,
+        lastHeartbeat: new Date(agent.lastHeartbeat).toISOString()
+      })));
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  app.post('/api/execute-plan/:planId', async (req, res) => {
+    try {
+      const planId = req.params.planId;
+      const plan = await storage.getActionPlan(parseInt(planId));
+      
+      if (!plan) {
+        return res.status(404).json({ error: 'Plan not found' });
+      }
+
+      const agentActionPlan = {
+        id: plan.id.toString(),
+        title: plan.goal,
+        description: plan.goal,
+        steps: plan.steps as any[],
+        status: 'pending' as const,
+        createdAt: new Date().toISOString()
+      };
+
+      const success = agentManager.executeActionPlan(agentActionPlan, req.body.agentId);
+      
+      if (success) {
+        await storage.updateActionPlan(parseInt(planId), { status: 'executing' });
+        res.json({ success: true, message: 'Plan execution started' });
+      } else {
+        res.status(400).json({ error: 'No available agent or execution failed' });
+      }
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  app.post('/api/emergency-stop', async (req, res) => {
+    try {
+      agentManager.emergencyStopAll();
+      res.json({ success: true, message: 'Emergency stop sent to all agents' });
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  // Add API endpoint for voice commands
+  app.get('/api/voice-commands', async (req, res) => {
+    try {
+      const commands = await storage.getRecentVoiceCommands(20);
+      res.json(commands);
     } catch (error) {
       res.status(500).json({ error: (error as Error).message });
     }
@@ -273,7 +460,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         activeApps: status.activeApps,
       });
 
-      broadcast({
+      broadcastToDashboard({
         type: 'system_status_update',
         data: status
       });
