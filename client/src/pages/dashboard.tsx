@@ -13,6 +13,7 @@ import ScreenCapture from "@/components/screen-capture";
 import SafetyModal from "@/components/safety-modal";
 import { useWebSocket } from "@/hooks/use-websocket";
 import { useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
 import { 
   Mic, MicOff, Keyboard, Play, Camera, Eye, Terminal, 
   Home, History, Settings, Shield, Bot, AlertTriangle,
@@ -183,22 +184,30 @@ export default function Dashboard() {
         {/* Navigation */}
         <nav className="p-6 flex-1">
           <div className="space-y-3">
-            <button className="w-full flex items-center gap-3 p-3 rounded-lg bg-primary text-primary-foreground" data-testid="nav-dashboard">
-              <Home size={16} />
-              <span className="font-medium">Dashboard</span>
-            </button>
-            <button className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-secondary transition-colors" data-testid="nav-history">
-              <History size={16} />
-              <span className="font-medium">Action History</span>
-            </button>
-            <button className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-secondary transition-colors" data-testid="nav-settings">
-              <Settings size={16} />
-              <span className="font-medium">Settings</span>
-            </button>
-            <button className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-secondary transition-colors" data-testid="nav-safety">
-              <Shield size={16} />
-              <span className="font-medium">Safety & Permissions</span>
-            </button>
+            <Link href="/">
+              <button className="w-full flex items-center gap-3 p-3 rounded-lg bg-primary text-primary-foreground" data-testid="nav-dashboard">
+                <Home size={16} />
+                <span className="font-medium">Dashboard</span>
+              </button>
+            </Link>
+            <Link href="/history">
+              <button className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-secondary transition-colors" data-testid="nav-history">
+                <History size={16} />
+                <span className="font-medium">Action History</span>
+              </button>
+            </Link>
+            <Link href="/settings">
+              <button className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-secondary transition-colors" data-testid="nav-settings">
+                <Settings size={16} />
+                <span className="font-medium">Settings</span>
+              </button>
+            </Link>
+            <Link href="/safety">
+              <button className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-secondary transition-colors" data-testid="nav-safety">
+                <Shield size={16} />
+                <span className="font-medium">Safety & Permissions</span>
+              </button>
+            </Link>
           </div>
           
           {/* Quick Stats */}
