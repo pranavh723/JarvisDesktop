@@ -1,0 +1,135 @@
+📘 Jarvis-on-PC Documentation
+1. Project Goal
+
+Build an AI assistant (Jarvis) that:
+
+Takes prompt/voice input from the user.
+
+Understands the intent.
+
+Plans steps to achieve the goal.
+
+Executes actions directly on your PC (mouse, keyboard, apps, files).
+
+Works like AnyDesk, but instead of another human, the controller is AI.
+
+2. Components
+(A) Planner (Brain)
+
+Converts prompt → Action Plan.
+
+Example:
+
+User: "Open Chrome and search for Python tutorial."
+Plan:
+  1. Press Win+S
+  2. Type "chrome"
+  3. Press Enter
+  4. Type "Python tutorial"
+  5. Press Enter
+
+
+Runs locally or via an LLM API.
+
+(B) Executor (Hands & Eyes)
+
+Actually performs actions on PC.
+
+Tools:
+
+pyautogui → mouse, keyboard.
+
+pynput → hotkeys.
+
+pytesseract + PIL → OCR (screen reading).
+
+pywinauto → Windows app automation.
+
+(C) I/O Layer
+
+Input: text commands or voice (STT like Vosk).
+
+Output: text/voice (pyttsx3 for TTS).
+
+3. Workflow
+
+User gives instruction (typing or voice).
+
+Planner generates step-by-step actions.
+
+Executor carries out each step.
+
+Jarvis confirms success or retries.
+
+4. Example Flow
+
+User Prompt:
+👉 “Jarvis, open Notepad and type Hello World.”
+
+Planner Output:
+
+{
+  "goal": "Open Notepad and type text",
+  "steps": [
+    {"tool": "hotkey", "args": ["win", "s"]},
+    {"tool": "type_text", "args": "notepad"},
+    {"tool": "press", "args": "enter"},
+    {"tool": "wait", "args": 2},
+    {"tool": "type_text", "args": "Hello World"}
+  ]
+}
+
+
+Executor Runs:
+
+Presses Win+S → searches Notepad → opens → types text.
+
+5. Libraries Needed
+
+Install on PC:
+
+pip install pyautogui pynput pillow pytesseract pyttsx3 pywinauto
+
+
+Also install Tesseract OCR (for reading screen):
+
+Download here
+
+Add to PATH.
+
+6. Minimal Starter Code
+import pyautogui, time
+
+def type_text(text):
+    pyautogui.typewrite(text, interval=0.05)
+
+def open_notepad_and_type(msg):
+    pyautogui.hotkey("win", "s")
+    time.sleep(1)
+    type_text("notepad")
+    pyautogui.press("enter")
+    time.sleep(2)
+    type_text(msg)
+
+open_notepad_and_type("Hello World from Jarvis!")
+
+7. Accessibility & Safety
+
+Windows: Grant accessibility + UAC permission.
+
+macOS/Linux: allow Accessibility + Screen recording.
+
+Add a kill switch hotkey (like Ctrl+Alt+Esc) to stop Jarvis if needed.
+
+8. Future Upgrades
+
+Add OCR to click buttons by reading screen.
+
+Add AI planner (OpenAI API / local LLM).
+
+Add STT (voice commands).
+
+Add memory + logging of all tasks.
+
+✅ That’s your documentation blueprint.
+You can now start coding piece by piece in Replit → run it on your PC → test actions.

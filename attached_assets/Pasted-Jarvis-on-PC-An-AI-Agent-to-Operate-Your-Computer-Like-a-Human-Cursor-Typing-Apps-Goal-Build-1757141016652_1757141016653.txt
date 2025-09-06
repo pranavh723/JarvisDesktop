@@ -1,0 +1,147 @@
+Jarvis-on-PC — An AI Agent to Operate Your Computer Like a Human (Cursor, Typing, Apps)
+
+Goal: Build an accessible, general-purpose desktop agent that can understand prompts or voice commands, plan steps, and perform actions on a PC (mouse, keyboard, apps, files, browser). Think of it as AnyDesk-level control — but with the AI as the controller.
+
+Audience: Developers building an MVP using Replit for code development and a lightweight local runner on Windows. Notes for Linux/macOS are included.
+
+0) Capabilities & Non-Goals
+
+Capabilities (MVP):
+
+Accept natural language or voice instructions → plan → execute actions on your PC.
+
+Full desktop control: move/click, type text, use hotkeys, switch windows, launch/close apps, open/close tabs, copy/paste.
+
+Basic visual understanding: periodic screenshots + OCR; UI tree lookup on Windows.
+
+File operations: create, rename, move, delete, read, and save documents.
+
+Browser automation: open URLs, search, and fill forms.
+
+Safety features: dry-run mode, confirmation for risky operations, and per-folder allowlists.
+
+Non-goals (MVP): Continuous learning across users, security bypasses, or privileged operations requiring admin access unless explicitly granted.
+
+1) High-Level Architecture
+
+The system has two main parts:
+
+Cloud Orchestrator (Replit) — The “brain”
+
+Receives user prompts (text/voice transcripts).
+
+Collects perception data (screenshots, OCR, UI tree) from the PC.
+
+Uses an LLM planner to produce an Action Plan (JSON schema).
+
+Streams actions to the PC and monitors results.
+
+Stores logs and memory.
+
+Local Runner (PC Agent) — The “hands and eyes”
+
+Runs on the user’s PC (Windows service/app).
+
+Has accessibility permissions (mouse/keyboard, UI Automation, screen capture, audio I/O).
+
+Executes actions safely and returns observations (text + images).
+
+[ User (Prompt/Voice) ]
+          │
+          ▼
+   [ Replit Orchestrator ]  ←→  [ Vector/DB Memory (optional) ]
+          │  ▲
+   WebSocket/WebRTC
+          │  ▲
+          ▼  │
+     [ Local Runner ]  ←→  OS APIs (mouse/keyboard/UIA/file/clipboard/mic/speaker)
+          │
+          ▼
+     [ Desktop Apps ]
+
+Transport: Use WebSockets (FastAPI + websockets/Socket.IO). Keep a persistent encrypted channel. Each action should be acknowledged.
+
+2) Permissions & Security
+
+Run the Local Runner as a normal user by default. Elevate only when required.
+
+Windows: enable screen capture, input simulation, and UI Automation (UIA). If UAC elevation is needed (e.g., installing software), prompt for confirmation.
+
+macOS: System Settings → Privacy & Security → Accessibility + Screen Recording permissions.
+
+Linux (X11): use xdotool, xclip, and wmctrl; on Wayland, use portal APIs or compositor-specific tools.
+
+Consent model:
+
+"Full control" mode: all actions allowed within allowlisted directories/apps.
+
+"Ask-to-run" mode: risky actions (install, delete, upload) require explicit confirmation.
+
+Logging: store transcripts, actions, and screenshots locally with timestamps. Provide a big red STOP hotkey to kill the agent.
+
+3) Tech Stack
+
+Local Runner (Windows-first):
+
+Python 3.11+
+
+Input & UI: pyautogui, pynput, pywinauto, uiautomation
+
+Vision & OCR: mss, PIL, pytesseract
+
+Files/Clipboard: pyperclip, shutil, pathlib
+
+Audio I/O (optional): STT with vosk or cloud STT; TTS with pyttsx3
+
+Transport: websockets or socketio
+
+Replit Orchestrator:
+
+FastAPI + Uvicorn
+
+WebSocket server with session management
+
+LLM client (local or API)
+
+SQLite for logs/memory
+
+4) Action Plan JSON Schema
+
+The orchestrator converts user intent into an actionable plan. Example schema:
+
+{
+  "goal": "Install VS Code and open a Python file",
+  "steps": [
+    {"tool": "hotkey", "args": {"combo": ["win", "s"]}, "why": "Open search"},
+    {"tool": "type_text", "args": {"text": "Microsoft Store"}},
+    {"tool": "key", "args": {"key": "enter"}},
+    {"tool": "wait_for_ocr", "args": {"text": "Search apps"}},
+    {"tool": "click_ocr", "args": {"text": "Search apps"}},
+    {"tool": "type_text", "args": {"text": "Visual Studio Code"}},
+    {"tool": "key", "args": {"key": "enter"}},
+    {"tool": "wait_for_ui", "args": {"name": "Visual Studio Code"}},
+    {"tool": "click_ui", "args": {"name": "Get"}},
+    {"tool": "wait", "args": {"seconds": 20}},
+    {"tool": "launch", "args": {"app": "Code"}},
+    {"tool": "open_file", "args": {"path": "C:/Users/You/Desktop/main.py"}}
+  ],
+  "rollback": [
+    {"tool": "close_app", "args": {"app": "Microsoft Store"}}
+  ],
+  "safety": {"requires_confirmation": true}
+}
+
+The Local Runner implements each tool and returns status, screenshots, and UI context after every step.
+
+5) Development Flow
+
+Spin up Replit with the orchestrator code.
+
+Run the Local Runner on your PC with proper permissions.
+
+Send a simple test command (e.g., move cursor or type text).
+
+Add OCR, UI Automation, and planner integration step by step.
+
+Implement safety features (dry-run, kill switch, allowlists).
+

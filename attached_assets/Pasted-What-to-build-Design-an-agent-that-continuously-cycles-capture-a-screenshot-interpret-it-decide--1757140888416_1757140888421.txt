@@ -1,0 +1,58 @@
+What to build
+Design an agent that continuously cycles: capture a screenshot, interpret it, decide the next action, perform mouse/keyboard/UI actions, and repeat until the goal is done, mirroring OpenAI’s Computer Use loop of “screenshots in, UI actions out.”
+Because autonomous UI control can make mistakes, include confirmations and guardrails; OpenAI explicitly notes Computer Use is preview and should not be fully trusted in high‑stakes or fully authenticated environments.
+
+Core architecture
+Perception: Combine screen captures with OCR to read text and optionally query the UI tree via Windows UI Automation to robustly find controls.
+Planning: Use a reasoning model/agent that converts natural‑language prompts into step‑by‑step UI goals, like the Computer‑Using Agent approach powering OpenAI Operator.
+Action: Execute clicks, typing, scrolling, window ops through UIA, PyAutoGUI, or SikuliX, then feed the new screenshot back to the planner in a closed loop.
+
+Accessibility input and output
+Voice input: Use OpenAI Whisper (or Azure OpenAI Whisper) for multilingual speech‑to‑text commands and dictation for hands‑free control.
+Text input: Accept typed prompts and display planned steps on screen before execution for users with speech or vision constraints.
+Windows UIA exists to enable assistive technologies to read and manipulate the UI programmatically, which aligns with accessible operation for low‑vision or motor‑impaired users.
+
+Controlling the PC
+Use Windows UI Automation APIs to programmatically find elements, invoke buttons/menus, and read control properties for reliability across frameworks.
+Add PyAutoGUI for universal mouse/keyboard events and simple image locate/click, useful when element metadata is unavailable.
+Add SikuliX’s image‑based UI control to “see and click” visual targets across apps when deep accessibility hooks aren’t present.
+
+Visual understanding and OCR
+Use Tesseract OCR to extract on‑screen text from screenshots (supports many languages/output formats) to help the agent ground decisions in what it “reads.”
+Preprocess images as needed (e.g., with OpenCV) to improve OCR accuracy before action selection.
+
+Remote operation
+For AnyDesk‑style remote sessions with an AI “on the other side,” deploy the agent on the target machine and connect via an open‑source remote desktop like RustDesk (self‑hostable, end‑to‑end encrypted).
+RustDesk runs across Windows/macOS/Linux/iOS/Android and is built as an open alternative to TeamViewer/AnyDesk, enabling private remote operation.
+
+Safety and permissions
+Follow Computer Use risk guidance: require user confirmation for sensitive actions (auth, payments, file deletes), enforce allow‑lists, and log every action/screenshot for audit.
+Keep “the person in control”: Operator‑style designs prompt for input at critical points so the assistant cannot run away with dangerous steps.
+
+Suggested tech stack
+Planning/control: OpenAI’s Computer Use agent pattern for the screenshot→action loop with a tool executor that actually moves the mouse/types.
+UI control: Windows UIA for robust element access, with PyAutoGUI for generic input and SikuliX for visual matching when metadata is missing.
+Perception: Tesseract OCR for on‑screen text; optional OpenCV preprocessing.
+Voice: Whisper for STT; Azure OpenAI Whisper quickstarts are available if deploying on Azure.
+Optional RPA: Power Automate Desktop or Robot Framework RPA libraries can orchestrate UI flows when helpful, even if the agent mostly plans dynamically.
+
+Build steps (MVP)
+Implement the Computer Use loop: capture screenshot, call planner, execute proposed actions, return updated screenshot/state; OpenAI’s guide and sample app illustrate this architecture.
+
+Build a tool executor: click, type, scroll via PyAutoGUI; add UIA actions (invoke/expand/select) for resilient element‑based control; fall back to SikuliX image clicks.
+
+Add OCR: run Tesseract on regions to read labels, errors, and tables; feed recognized text back to the planner to improve targeting.
+
+Add voice: accept microphone input and transcribe with Whisper for hands‑free prompts; consider Azure quickstart patterns if deploying there.
+
+Safety gates: require confirmations for risky actions, blocklisted apps/paths, and record an action log/screenshot history per session.
+
+Remote mode: install RustDesk for operator visibility/control while the on‑device agent executes; use self‑hosting as needed for privacy.
+
+Iterate for accessibility: leverage UIA semantics to ensure elements are discoverable; test with varied font scales/themes and low‑vision conditions.
+
+Notes on scope and reliability
+Even state‑of‑the‑art “computer‑using” models are in preview and can fail under UI changes; design for recoverability and human‑in‑the‑loop checkpoints.
+Over time, reinforcement learning and dataset curation around target workflows can substantially improve the agent’s planning and reliability across apps.
+
+If a code sample or starter repo is helpful next, an outline can be provided that wires PyAutoGUI + Tesseract + Whisper into a minimal Computer Use loop and stubs a tool executor for UIA/SikuliX.
